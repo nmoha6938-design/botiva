@@ -203,6 +203,8 @@ export interface RegisteredFunction {
   returns: string;
   requiredPlan: PlanTier;
   permission?: string;
+  feature?: string;
+  special?: boolean;
   example?: string;
   output?: string;
   errors?: string[];
@@ -219,6 +221,8 @@ export interface FnMeta {
   returns?: string;
   plan?: PlanTier;
   permission?: string;
+  feature?: string;
+  special?: boolean;
   syntax?: string;
   example?: string;
   output?: string;
@@ -247,7 +251,7 @@ export function buildFn(name: string, meta: FnMeta, impl: RegisteredFunction['im
   const syntax = meta.syntax ?? `$${name}${params.length ? `[${params.map((p) => p.required ? p.name : `${p.name}?`).join(';')}]` : ''}`;
   return {
     name, category: meta.cat, syntax, desc: meta.desc, params, returns: meta.returns ?? 'text',
-    requiredPlan: meta.plan ?? 'free', permission: meta.permission, example: meta.example, output: meta.output,
+    requiredPlan: meta.plan ?? 'free', permission: meta.permission, feature: meta.feature, special: meta.special, example: meta.example, output: meta.output,
     errors: meta.errors, related: meta.related,
     minArgs: params.filter((p) => p.required).length, maxArgs: params.length, impl,
   };
