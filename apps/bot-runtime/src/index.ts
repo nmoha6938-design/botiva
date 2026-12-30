@@ -393,7 +393,7 @@ function wireEvents(c: Client) {
   c.on(Events.GuildDelete, (g) => void runGuildEvent('guildDelete', g).catch((e) => log('error', `guildDelete: ${e?.message || e}`)));
 
   c.on(Events.GuildMemberAdd, (m) => void runMemberEvent('guildMemberAdd', m).catch((e) => log('error', `guildMemberAdd: ${e?.message || e}`)));
-  c.on(Events.GuildMemberRemove, (m) => void runMemberEvent('guildMemberRemove', m).catch((e) => log('error', `guildMemberRemove: ${e?.message || e}`)));
+  c.on(Events.GuildMemberRemove, (m) => void runMemberEvent('guildMemberRemove', m as unknown as GuildMember).catch((e) => log('error', `guildMemberRemove: ${e?.message || e}`)));
   c.on(Events.GuildMemberUpdate, (o, n) => void runMemberEvent('guildMemberUpdate', n as unknown as GuildMember).catch((e) => log('error', `guildMemberUpdate: ${e?.message || e}`)));
 
   c.on(Events.VoiceStateUpdate, (o, n) => {
