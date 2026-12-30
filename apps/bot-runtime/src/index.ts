@@ -394,7 +394,7 @@ function wireEvents(c: Client) {
 
   c.on(Events.GuildMemberAdd, (m) => void runMemberEvent('guildMemberAdd', m).catch((e) => log('error', `guildMemberAdd: ${e?.message || e}`)));
   c.on(Events.GuildMemberRemove, (m) => void runMemberEvent('guildMemberRemove', m).catch((e) => log('error', `guildMemberRemove: ${e?.message || e}`)));
-  c.on(Events.GuildMemberUpdate, (o, n) => void runMemberEvent('guildMemberUpdate', n as GuildMember).catch((e) => log('error', `guildMemberUpdate: ${e?.message || e}`)));
+  c.on(Events.GuildMemberUpdate, (o, n) => void runMemberEvent('guildMemberUpdate', n as unknown as GuildMember).catch((e) => log('error', `guildMemberUpdate: ${e?.message || e}`)));
 
   c.on(Events.VoiceStateUpdate, (o, n) => {
     const key = n.channelId && n.channelId !== o.channelId ? 'voiceJoin' : o.channelId && o.channelId !== n.channelId ? 'voiceLeave' : null;
