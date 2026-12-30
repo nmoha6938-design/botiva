@@ -2,7 +2,7 @@
 
 import express from 'express';
 import { getDb, newId, audit, notify, dayKey } from '../../../../packages/db/src/index';
-import { type CommandType, FEATURE_MAP } from '../../../../packages/shared/src/index';
+import { type CommandType } from '../../../../packages/shared/src/index';
 import { EVENTS, EVENT_BY_KEY } from '../../../../packages/event-registry/src/index';
 import { validateBvs, runScript, emptyContext } from '../../../../packages/interpreter/src/index';
 import type { ExecCtx, SentMessage, VariableStore } from '../../../../packages/function-registry/src/context';
@@ -615,7 +615,7 @@ export function registerBotRoutes(app: express.Express) {
 
     const ev = findEvent(eventKey || 'messageCreate');
     const sim = createSimState({ username: pickString(req.body?.username, 32) || undefined, guildName: pickString(req.body?.guildName, 64) || undefined, channelName: pickString(req.body?.channelName, 64) || undefined });
-    const rawArgs = Array.isArray(req.body?.args) ? req.body.args.map((a: any) => pickString(a, 200)).slice(0, 30) : String(req.body?.args || '').split(/\s+/).filter(Boolean).slice(0, 30);
+    const rawArgs: string[] = Array.isArray(req.body?.args) ? req.body.args.map((a: any) => pickString(a, 200)).slice(0, 30) : String(req.body?.args || '').split(/\s+/).filter(Boolean).slice(0, 30);
     if (rawArgs.length) sim.message.content = rawArgs.join(' ');
     const sent: SentMessage[] = [];
     const port = createDryRunPort(sim, sent);
@@ -626,12 +626,11 @@ export function registerBotRoutes(app: express.Express) {
       message: sim.message, mentions: rawArgs.length ? [sim.author] : [], mentionedRoles: [sim.roles[1]], mentionedChannels: [sim.channel],
       port, store, projectId: bot.project_id, botId: bot.id,
       plan: { tier: plan.tier, features: plan.features, name: plan.name },
-      limits: interpreterLimits(plan), output: emptyOutput(), log: () => {}, fetchHttp: undefined,
+      limits: interpreterLimits(plan), output: emptyOutput(),
       botInfo: { ping: 42, uptimeMs: 3_600_000, guildCount: 1, userCount: sim.guild.memberCount, latency: 42 },
       botPermissions: ['SEND_MESSAGES', 'VIEW_CHANNEL', 'MANAGE_MESSAGES', 'BAN_MEMBERS', 'KICK_MEMBERS'], random: Math.random,
       prefix: settings.prefix || '!', userKey: sim.author.id, serverKey: sim.guild.id, language: settings.language || 'en',
-      variables: undefined as any,
-    } as any) as ExecCtx;
+    });
     const startedAt = Date.now();
     const result = await runScript(source, ctx);
     const durationMs = result.durationMs ?? Date.now() - startedAt;
@@ -641,7 +640,7 @@ export function registerBotRoutes(app: express.Express) {
       output: sent,
       steps: result.steps ?? 0,
       durationMs,
-      error: result.error ? { code: result.error.code, message: result.error.message, line: result.error.line ?? null, stack: result.error.stack ?? null } : null,
+      error: result.error ? { code: result.error.code, message: result.error.message, line: result.error.line ?? null, column: result.error.column ?? null, stack: result.error.stack || [] } : null,
       diagnostics: result.diagnostics || [],
       logs: result.logs || [],
       context: { event: ctx.event, commandName: ctx.commandName || null, args: rawArgs, guild: sim.guild.name, channel: sim.channel.name, author: sim.author.username },
