@@ -178,6 +178,7 @@ export interface ExecCtx {
   log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void;
   fetchHttp?: (url: string, opts?: { method?: string; body?: string; headers?: Record<string, string> }) => Promise<{ status: number; body: string }>;
   botInfo?: { ping: number; uptimeMs: number; guildCount: number; userCount: number; latency: number };
+  botPermissions?: string[];
   random?: () => number;
   userKey?: string;
   serverKey?: string;
