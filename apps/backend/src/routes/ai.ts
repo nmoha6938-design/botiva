@@ -9,10 +9,11 @@ import { EVENTS } from '../../../../packages/event-registry/src/index';
 import { validateBvs } from '../../../../packages/interpreter/src/index';
 import { requireAuth } from '../auth';
 import { config } from '../config';
-import { resolvePlan, interpreterLimits } from '../plan-engine';
+import { resolvePlan } from '../plan-engine';
 import { gateFeature, pickString } from '../util';
 
 const AI_KIND = 'ai_calls';
+const FN_LIST: string[] = Array.from(KNOWN_FUNCTION_NAMES);
 
 const BASE_SYSTEM_PROMPT = [
   'You are the BOTIVA AI Builder, an expert in BotivaScript (BVS), a BDFD-style Discord bot scripting language.',
@@ -34,7 +35,7 @@ const BASE_SYSTEM_PROMPT = [
 ].join('\n');
 
 function functionCatalogLine(): string {
-  return 'Available functions (' + KNOWN_FUNCTION_NAMES.length + '): ' + KNOWN_FUNCTION_NAMES.join(', ');
+  return 'Available functions (' + FN_LIST.length + '): ' + FN_LIST.join(', ');
 }
 
 function cleanCode(raw: string): string {
@@ -105,18 +106,23 @@ function normalizeDiagnostics(list: any[]): { severity: string; message: string;
   }));
 }
 
+function validateGenerated(code: string, planTier: 'free' | 'premium' | 'custom') {
+  const validation = validateBvs(code, { planTier, customFunctions: new Set<string>() });
+  const diagnostics = normalizeDiagnostics(validation.errors || []);
+  return { diagnostics, valid: !diagnostics.some((d) => d.severity === 'error') };
+}
+
 export function registerAiRoutes(app: express.Express) {
   app.get('/api/ai/status', requireAuth, async (req, res) => {
     const plan = await resolvePlan(req.user!.id);
     const db = await getDb();
     const key = dayKey() + '#' + req.user!.id;
     const row = await db.get('SELECT value FROM usage_counters WHERE day = ? AND kind = ? AND user_id = ?', [key, AI_KIND, req.user!.id]);
-    const limits = interpreterLimits(plan);
     res.json({
       configured: !!config.aiKey,
       model: config.aiKey ? config.aiModel : null,
-      enabled: plan.features.includes('ai.builder'),
-      dailyLimit: limits.aiLimit,
+      enabled: plan.features.has('ai.builder'),
+      dailyLimit: plan.aiLimitPerDay,
       usedToday: Number(row ? row.value : 0),
     });
   });
@@ -124,12 +130,12 @@ export function registerAiRoutes(app: express.Express) {
   app.post('/api/ai/generate', requireAuth, async (req, res) => {
     const plan = await resolvePlan(req.user!.id, { botId: pickString(req.body?.botId, 40) || null });
     const gate = gateFeature(plan, 'ai.builder');
-    if (gate) return res.status(403).json(gate);
+    if (gate) return res.status(403).json({ ...gate, feature: 'ai.builder' });
     if (!config.aiKey) {
       return res.status(503).json({ error: 'ai_not_configured', message: 'The AI Builder needs an AI provider key. Add AI_API_KEY in Settings → Environment variables to enable it.' });
     }
 
-    const limits = interpreterLimits(plan);
+    const limit = plan.aiLimitPerDay;
     const mode = ['command', 'event', 'embed', 'fullscript', 'template', 'fix', 'debug', 'explain'].includes(req.body?.mode) ? req.body.mode : 'command';
     const prompt = pickString(req.body?.prompt, 4000).trim();
     const code = pickString(req.body?.code, 8000);
@@ -141,8 +147,8 @@ export function registerAiRoutes(app: express.Express) {
     const key = dayKey() + '#' + req.user!.id;
     const usedRow = await db.get('SELECT value FROM usage_counters WHERE day = ? AND kind = ? AND user_id = ?', [key, AI_KIND, req.user!.id]);
     const usedBefore = Number(usedRow ? usedRow.value : 0);
-    if (usedBefore >= limits.aiLimit) {
-      return res.status(429).json({ error: 'ai_limit_reached', message: 'Daily AI limit reached (' + limits.aiLimit + ' per day). Request a higher plan for more AI generations.', used: usedBefore, limit: limits.aiLimit });
+    if (usedBefore >= limit) {
+      return res.status(429).json({ error: 'ai_limit_reached', message: 'Daily AI limit reached (' + limit + ' per day). Request a higher plan for more AI generations.', used: usedBefore, limit });
     }
 
     const language = req.body?.language === 'ar' ? 'Arabic' : 'English';
@@ -151,7 +157,7 @@ export function registerAiRoutes(app: express.Express) {
     if (eventKey) parts.push('Target event: ' + eventKey);
     if (prompt) parts.push('Request: ' + prompt);
     if (code) parts.push('Existing BotivaScript:\n' + code);
-    if (fnName) parts.push('Function: ' + fnName + '\nSignature: ' + JSON.stringify((SIGNATURES as any)[fnName] || null));
+    if (fnName) parts.push('Function: ' + fnName + '\nSignature: ' + JSON.stringify(SIGNATURES.get(fnName) || null));
     const user = parts.join('\n');
 
     let raw: string;
@@ -165,34 +171,30 @@ export function registerAiRoutes(app: express.Express) {
       return res.status(status).json({ error: 'ai_provider_error', message: (e && e.message) || 'AI provider request failed.', fallback: false });
     }
 
-    const quota = await consumeAiQuota(req.user!.id, limits.aiLimit);
-    if (!quota.ok) return res.status(429).json({ error: 'ai_limit_reached', message: 'Daily AI limit reached.', used: quota.used, limit: limits.aiLimit });
+    const quota = await consumeAiQuota(req.user!.id, limit);
+    if (!quota.ok) return res.status(429).json({ error: 'ai_limit_reached', message: 'Daily AI limit reached.', used: quota.used, limit });
 
     if (mode === 'explain') {
-      return res.json({ ok: true, mode, code: cleanCode(raw), explanation: raw, diagnostics: [], valid: true, used: quota.used, limit: limits.aiLimit });
+      return res.json({ ok: true, mode, code: cleanCode(raw), explanation: raw, diagnostics: [], valid: true, used: quota.used, limit });
     }
 
     const generated = cleanCode(raw);
-    const diagnostics = normalizeDiagnostics(validateBvs(generated, { maxScriptLength: limits.maxScriptLength, plan: plan.tier, customFunctions: [] } as any));
-    res.json({
-      ok: true, mode, code: generated, explanation: '',
-      diagnostics, valid: diagnostics.every((d) => d.severity !== 'error'),
-      used: quota.used, limit: limits.aiLimit,
-    });
+    const { diagnostics, valid } = validateGenerated(generated, plan.tier);
+    res.json({ ok: true, mode, code: generated, explanation: '', diagnostics, valid, used: quota.used, limit });
   });
 
   // Conversation-style helper used by the AI panel for further refinements.
   app.post('/api/ai/refine', requireAuth, async (req, res) => {
     const plan = await resolvePlan(req.user!.id);
     const gate = gateFeature(plan, 'ai.builder');
-    if (gate) return res.status(403).json(gate);
+    if (gate) return res.status(403).json({ ...gate, feature: 'ai.builder' });
     if (!config.aiKey) return res.status(503).json({ error: 'ai_not_configured', message: 'Add AI_API_KEY in Settings → Environment variables to enable the AI Builder.' });
-    const limits = interpreterLimits(plan);
+    const limit = plan.aiLimitPerDay;
     const db = await getDb();
     const key = dayKey() + '#' + req.user!.id;
     const usedRow = await db.get('SELECT value FROM usage_counters WHERE day = ? AND kind = ? AND user_id = ?', [key, AI_KIND, req.user!.id]);
     const usedBefore = Number(usedRow ? usedRow.value : 0);
-    if (usedBefore >= limits.aiLimit) return res.status(429).json({ error: 'ai_limit_reached', message: 'Daily AI limit reached (' + limits.aiLimit + ' per day).', used: usedBefore, limit: limits.aiLimit });
+    if (usedBefore >= limit) return res.status(429).json({ error: 'ai_limit_reached', message: 'Daily AI limit reached (' + limit + ' per day).', used: usedBefore, limit });
 
     const history = Array.isArray(req.body?.history) ? req.body.history.slice(-10) : [];
     const message = pickString(req.body?.message, 3000).trim();
@@ -209,9 +211,9 @@ export function registerAiRoutes(app: express.Express) {
     } catch (e: any) {
       return res.status(e && e.name === 'AbortError' ? 504 : 502).json({ error: 'ai_provider_error', message: (e && e.message) || 'AI provider request failed.' });
     }
-    const quota = await consumeAiQuota(req.user!.id, limits.aiLimit);
+    const quota = await consumeAiQuota(req.user!.id, limit);
     const cleaned = cleanCode(raw);
-    const diagnostics = cleaned.includes('$') ? normalizeDiagnostics(validateBvs(cleaned, { maxScriptLength: limits.maxScriptLength, plan: plan.tier, customFunctions: [] } as any)) : [];
-    res.json({ ok: true, reply: raw, code: cleaned.includes('$') ? cleaned : '', diagnostics, used: quota.used, limit: limits.aiLimit });
+    const validated = cleaned.includes('$') ? validateGenerated(cleaned, plan.tier) : { diagnostics: [], valid: true };
+    res.json({ ok: true, reply: raw, code: cleaned.includes('$') ? cleaned : '', diagnostics: validated.diagnostics, used: quota.used, limit });
   });
 }
