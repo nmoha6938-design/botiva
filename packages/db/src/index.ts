@@ -224,6 +224,13 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   id TEXT PRIMARY KEY, user_id TEXT, action TEXT, target TEXT, meta TEXT, ip TEXT, created_at DOUBLE PRECISION
 );
 CREATE TABLE IF NOT EXISTS owner_settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS economy (
+  project_id TEXT, user_id TEXT, balance DOUBLE PRECISION DEFAULT 0, last_daily DOUBLE PRECISION DEFAULT 0,
+  last_work DOUBLE PRECISION DEFAULT 0, PRIMARY KEY (project_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS warnings (
+  id TEXT PRIMARY KEY, bot_id TEXT, project_id TEXT, target_key TEXT, user_id TEXT, reason TEXT, author_id TEXT, created_at DOUBLE PRECISION
+);
 CREATE TABLE IF NOT EXISTS usage_counters (
   id TEXT PRIMARY KEY, user_id TEXT, kind TEXT, day TEXT, count INTEGER DEFAULT 0, UNIQUE (user_id, kind, day)
 );
