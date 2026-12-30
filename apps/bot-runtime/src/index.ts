@@ -87,18 +87,21 @@ async function registerSlashCommands(c: Client) {
       }
     }
     await c.application.commands.set(payload);
-    await updateInstance({ slash_commands: payload.length });
     if (payload.length) log('info', `Registered ${payload.length} slash command(s) with Discord.`);
   } catch (e: any) {
     log('error', `Slash command registration failed: ${e?.message || e}`);
-    await updateInstance({ last_error: redactText(String(e?.message || e)).slice(0, 500) });
   }
 }
 
+const INSTANCE_COLS = new Set(['status', 'pid', 'started_at', 'heartbeat', 'guild_count', 'user_count', 'ping', 'cpu', 'ram_mb', 'uptime_ms', 'errors']);
+
 async function updateInstance(fields: Record<string, any>) {
   const db = await getDb();
-  const sets = Object.keys(fields).map((k) => `${k} = ?`).join(', ');
-  await db.run(`UPDATE runtime_instances SET ${sets}, heartbeat_at = ? WHERE bot_id = ?`, [...Object.values(fields), Date.now(), botId]);
+  const keys = Object.keys(fields).filter((k) => INSTANCE_COLS.has(k));
+  if (keys.length) {
+    const sets = keys.map((k) => `${k} = ?`).join(', ');
+    await db.run(`UPDATE runtime_instances SET ${sets}, heartbeat = ? WHERE bot_id = ?`, [...keys.map((k) => fields[k]), Date.now(), botId]);
+  }
   if ('status' in fields) await db.run('UPDATE bots SET status = ?, updated_at = ? WHERE id = ?', [fields.status, Date.now(), botId]);
 }
 
@@ -167,7 +170,8 @@ async function runScriptSafe(code: string, ctx: ExecCtx, meta: { kind: 'command'
   await store8('errors', 0, 0, 1, res.durationMs);
   log('error', `$${meta.name} failed: ${err.code} ${err.message}${err.line ? ` (line ${err.line})` : ''}`);
   await db.run('UPDATE bots SET last_error = ?, updated_at = ? WHERE id = ?', [redactText(`${err.code}: ${err.message}`.slice(0, 500)), Date.now(), botId]).catch(() => {});
-  await updateInstance({ last_error: redactText(`${err.code}: ${err.message}`.slice(0, 500)), errors: Number(((await db.get('SELECT errors FROM runtime_instances WHERE bot_id = ?', [botId]))?.errors) || 0) + 1 }).catch(() => {});
+  const cur = await db.get('SELECT errors FROM runtime_instances WHERE bot_id = ?', [botId]).catch(() => null);
+  await updateInstance({ errors: Number(cur?.errors || 0) + 1 }).catch(() => {});
   return res;
 }
 
@@ -220,8 +224,8 @@ async function handleMessage(message: Message) {
       if (!hasCommandPermission(member, cmd)) { await message.reply({ content: 'You do not have permission to use this command.', allowedMentions: { parse: [] } }).catch(() => {}); return; }
       if (!cooldownOk(cmd, message.author.id)) return;
       const args = parseArgs(rest.slice(name.length).trim());
-      const { ctx } = messageCtx(message, member);
-      ctx.event = 'messageCreate'; ctx.commandName = cmd.name; ctx.prefix = prefix; ctx.args = args;
+      const ctx = await buildMessageExecCtx(message, member);
+      ctx.commandName = cmd.name; ctx.prefix = prefix; ctx.args = args;
       await runScriptSafe(cmd.code || '', ctx, { kind: 'command', name: cmd.name });
     }
   }
@@ -229,8 +233,8 @@ async function handleMessage(message: Message) {
   for (const cmd of commands) {
     if (cmd.kind === 'command' && cmd.enabled && cmd.type === 'custom' && cmd.name && content.toLowerCase() === String(cmd.name).toLowerCase() && !content.startsWith(prefix)) {
       if (!hasCommandPermission(member, cmd)) continue;
-      const { ctx } = messageCtx(message, member);
-      ctx.event = 'messageCreate'; ctx.commandName = cmd.name; ctx.prefix = prefix;
+      const ctx = await buildMessageExecCtx(message, member);
+      ctx.commandName = cmd.name; ctx.prefix = prefix;
       await runScriptSafe(cmd.code || '', ctx, { kind: 'command', name: cmd.name });
     }
   }
@@ -238,23 +242,6 @@ async function handleMessage(message: Message) {
   await runEventScripts('messageCreate', message, member, { args: content.trim() ? content.trim().split(/\s+/) : [] });
 }
 
-function messageCtx(message: Message, member: GuildMember | null) {
-  const guild = message.guild as Guild;
-  const mentionedUsers = message.mentions?.users ? [...message.mentions.users.values()].slice(0, 25) : [];
-  const mentions = mentionedUsers.map((u) => {
-    const m = guild.members.cache.get(u.id) ?? null;
-    const s = userSnapshot(m ?? u);
-    if (m) s.permissions = (m.permissions as any).toArray();
-    return s;
-  });
-  const mentionedRoles = message.mentions?.roles ? [...message.mentions.roles.values()].slice(0, 25).map((r: any) => ({ id: r.id, name: r.name, color: r.color ? `#${r.color.toString(16).padStart(6, '0')}` : '#99aab5', position: r.position, members: r.members?.size ?? 0, mentionable: r.mentionable, permissions: [] })) : [];
-  const mentionedChannels = message.mentions?.channels ? [...message.mentions.channels.values()].slice(0, 25).map((c: any) => channelSnapshot(c)) : [];
-  const port = makePort({ client: client!, message, botInfo: () => ({ ping: client?.ws.ping ?? 0, uptimeMs: Math.round((client as any)?.uptime || 0), guildCount: client?.guilds.cache.size ?? 0, userCount: 0, latency: client?.ws.ping ?? 0 }) });
-  const ctxPromise = makeCtx({ event: 'messageCreate', guild, channel: message.channel, member, user: message.author, message, mentions, mentionedRoles, mentionedChannels, port, prefix: String(settings.prefix || '!') });
-  return { ctxPromise, ctx: null as any as ExecCtx };
-}
-
-// Synchronous context builder variant for messages (avoids extra await allocation).
 async function buildMessageExecCtx(message: Message, member: GuildMember | null, event = 'messageCreate'): Promise<ExecCtx> {
   const guild = message.guild as Guild;
   const mentionedUsers = message.mentions?.users ? [...message.mentions.users.values()].slice(0, 25) : [];
@@ -470,17 +457,15 @@ async function heartbeat() {
   try {
     const now = Date.now();
     const db = await getDb();
-    const inst = await db.get('SELECT started_at, cpu_seconds FROM runtime_instances WHERE bot_id = ?', [botId]);
+    const inst = await db.get('SELECT started_at FROM runtime_instances WHERE bot_id = ?', [botId]);
     const cu = process.cpuUsage(cpuPrev);
-    const cpuNow = (Number(inst?.cpu_seconds) || 0) + (cu.user + cu.system) / 1_000_000;
     cpuPrev = process.cpuUsage();
-    const uptimeSec = inst?.started_at ? Math.max(1, (now - Number(inst.started_at)) / 1000) : 1;
+    const elapsedSec = Math.max(1, (now - lastBeat) / 1000);
     const fields: Record<string, any> = {
-      status: 'running', last_ping: client.ws.ping, guild_count: client.guilds.cache.size,
+      status: 'running', ping: client.ws.ping, guild_count: client.guilds.cache.size,
       user_count: client.guilds.cache.reduce((a, g) => a + (g.memberCount || 0), 0),
       ram_mb: Math.round(process.memoryUsage().rss / 1048576), uptime_ms: now - Number(inst?.started_at || now),
-      cpu_percent: Math.round(((cu.user + cu.system) / 1_000_000 / Math.min(10, (now - lastBeat) / 1000 || 10)) * 10000) / 100,
-      cpu_seconds: cpuNow, pid: process.pid, last_error: null,
+      cpu: Math.round(((cu.user + cu.system) / 1_000_000 / elapsedSec) * 10000) / 100, pid: process.pid,
     };
     lastBeat = now;
     await updateInstance(fields);
@@ -503,7 +488,7 @@ async function shutdown(reason: string) {
   if (stopping) return;
   stopping = true;
   log('info', `Shutting down runtime (${reason})`);
-  try { await updateInstance({ status: 'stopped', stopped_at: Date.now(), last_error: null }); } catch { /* ignore */ }
+  try { await updateInstance({ status: 'stopped' }); } catch { /* ignore */ }
   try { client?.destroy(); } catch { /* ignore */ }
   setTimeout(() => process.exit(0), 300);
 }
@@ -520,23 +505,22 @@ async function main() {
   plan.features = plan.features instanceof Set ? plan.features : new Set(plan.features || []);
   await loadCommands();
 
-  const inst = await db.get('SELECT id FROM runtime_instances WHERE bot_id = ?', [botId]);
   await db.run(
-    `INSERT INTO runtime_instances (id, bot_id, project_id, status, pid, started_at, heartbeat_at, restarts)
-     VALUES (?,?,?,?,?,?,?,0) ON CONFLICT(bot_id) DO UPDATE SET status='starting', pid=excluded.pid, started_at=excluded.started_at, heartbeat_at=excluded.heartbeat_at, stopped_at=NULL, last_error=NULL, restarts=COALESCE(runtime_instances.restarts,0)+1`,
-    [inst?.id || newId(), botId, projectId, 'starting', process.pid, Date.now(), Date.now()],
+    `INSERT INTO runtime_instances (bot_id, status, pid, started_at, heartbeat, errors)
+     VALUES (?,?,?,?,?,0) ON CONFLICT(bot_id) DO UPDATE SET status='starting', pid=excluded.pid, started_at=excluded.started_at, heartbeat=excluded.heartbeat, errors=0, cpu=0, ram_mb=0`,
+    [botId, 'starting', process.pid, Date.now(), Date.now()],
   );
 
   let token = '';
   try { token = decryptToken(bot.token_enc || ''); } catch (e: any) {
     log('error', 'Cannot decrypt bot token.');
-    await updateInstance({ status: 'error', last_error: 'Token decryption failed — check TOKEN_ENCRYPTION_KEY.' });
+    await updateInstance({ status: 'error' });
     await db.run('UPDATE bots SET status = ?, desired_state = ?, last_error = ? WHERE id = ?', ['error', 'stopped', 'Token decryption failed', botId]);
     setTimeout(() => process.exit(1), 200);
     return;
   }
   if (!token) {
-    await updateInstance({ status: 'error', last_error: 'No bot token configured.' });
+    await updateInstance({ status: 'error' });
     await db.run('UPDATE bots SET status = ?, desired_state = ?, last_error = ? WHERE id = ?', ['error', 'stopped', 'No bot token configured', botId]);
     setTimeout(() => process.exit(1), 200);
     return;
@@ -553,7 +537,8 @@ async function main() {
 
   client.once(Events.ClientReady, async (c) => {
     log('info', `Connected as ${c.user.tag} (${c.guilds.cache.size} guilds)`);
-    await updateInstance({ status: 'running', last_error: null, username: c.user.username, guild_count: c.guilds.cache.size });
+    await updateInstance({ status: 'running', guild_count: c.guilds.cache.size });
+    await (await getDb()).run('UPDATE bots SET last_error = NULL, updated_at = ? WHERE id = ?', [Date.now(), botId]).catch(() => {});
     try {
       await c.user.setPresence({
         status: settings.status || 'online',
@@ -590,7 +575,7 @@ async function main() {
   } catch (e: any) {
     const msg = e?.code === 'TokenInvalid' || /invalid|401/i.test(String(e?.message)) ? 'Invalid bot token (Discord rejected login).' : `Login failed: ${String(e?.message || e).slice(0, 200)}`;
     log('error', msg);
-    await updateInstance({ status: 'error', last_error: msg });
+    await updateInstance({ status: 'error' });
     await db.run('UPDATE bots SET status = ?, desired_state = ?, last_error = ? WHERE id = ?', ['error', 'stopped', msg, botId]);
     await db.run('INSERT INTO runtime_logs (id, bot_id, level, message, created_at) VALUES (?,?,?,?,?)', [newId(), botId, 'error', msg, Date.now()]);
     setTimeout(() => process.exit(1), 300);
