@@ -21,6 +21,8 @@ export const config = {
   appVersion: '1.0.0',
 };
 
+export const ownerDiscordId: string = config.ownerId;
+
 export function oauthConfigured(): boolean {
   return !!(config.discordClientId && config.discordClientSecret);
 }

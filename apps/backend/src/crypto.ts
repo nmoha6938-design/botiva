@@ -68,6 +68,8 @@ export function sha256(v: string): string {
 // ---------------------------------------------------------------------------
 // Secret redaction: used before writing logs or returning diagnostics.
 // ---------------------------------------------------------------------------
+export const redactText = redactSecrets;
+
 export function redactSecrets(text: string): string {
   let s = String(text ?? '');
   s = s.replace(/([A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{20,})/g, '[REDACTED_TOKEN]');
