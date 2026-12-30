@@ -122,21 +122,26 @@ export interface DiscordPort {
 export type VarScope = 'local' | 'global' | 'user' | 'server' | 'project';
 export type VarKind = 'text' | 'number' | 'json';
 
+export interface EconomyStore {
+  get(projectId: string, userId: string): Promise<number>;
+  set(projectId: string, userId: string, amount: number): Promise<number>;
+  add(projectId: string, userId: string, delta: number): Promise<number>;
+  reward(projectId: string, userId: string, amount: number, kind: 'daily' | 'work', cooldownMs: number): Promise<number>;
+  leaderboard(projectId: string, limit: number): Promise<{ userId: string; balance: number }[]>;
+}
+
+export interface WarnStore {
+  add(projectId: string, targetKey: string, userId: string, reason: string, authorId: string): Promise<number>;
+  count(projectId: string, targetKey: string, userId: string): Promise<number>;
+}
+
 export interface VariableStore {
-  get(scope: VarScope, key: string, name: string): Promise<string | null>;
-  set(scope: VarScope, key: string, name: string, value: string, kind?: VarKind): Promise<void>;
-  del(scope: VarScope, key: string, name: string): Promise<void>;
-  list(scope: VarScope, key: string): Promise<{ name: string; value: string }[]>;
-  economy?: {
-    get(userKey: string): Promise<number>;
-    set(userKey: string, amount: number): Promise<number>;
-    leaderboard(limit: number): Promise<{ userKey: string; balance: number }[]>;
-    lastDaily?(userKey: string): Promise<string | null>;
-    setDaily?(userKey: string, iso: string): Promise<void>;
-    lastWork?(userKey: string): Promise<string | null>;
-    setWork?(userKey: string, iso: string): Promise<void>;
-  };
-  warn?: { add(projectId: string, targetId: string, reason: string): Promise<number>; count(projectId: string, targetId: string): Promise<number> };
+  getVar(scope: VarScope, key: string, name: string): Promise<string | null>;
+  setVar(scope: VarScope, key: string, name: string, value: string, kind?: VarKind): Promise<void>;
+  deleteVar(scope: VarScope, key: string, name: string): Promise<void>;
+  listVars(scope: VarScope, key: string): Promise<{ name: string; value: string }[]>;
+  economy?: EconomyStore;
+  warn?: WarnStore;
   addUsage?(kind: string, amount: number): Promise<void>;
 }
 
@@ -150,6 +155,8 @@ export interface ExecState {
   stopped: boolean;
   returnValue: string | null;
   returned: boolean;
+  warnings?: number;
+  stack?: string[];
 }
 
 export interface ExecCtx {
