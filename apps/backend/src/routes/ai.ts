@@ -128,9 +128,8 @@ export function registerAiRoutes(app: express.Express) {
   });
 
   app.post('/api/ai/generate', requireAuth, async (req, res) => {
-    const plan = await resolvePlan(req.user!.id, { botId: pickString(req.body?.botId, 40) || null });
-    const gate = gateFeature(plan, 'ai.builder');
-    if (gate) return res.status(403).json({ ...gate, feature: 'ai.builder' });
+    const plan = await gateFeature(req, res, req.user!.id, 'ai.builder', { botId: pickString(req.body?.botId, 40) || null });
+    if (!plan) return;
     if (!config.aiKey) {
       return res.status(503).json({ error: 'ai_not_configured', message: 'The AI Builder needs an AI provider key. Add AI_API_KEY in Settings → Environment variables to enable it.' });
     }
@@ -185,9 +184,8 @@ export function registerAiRoutes(app: express.Express) {
 
   // Conversation-style helper used by the AI panel for further refinements.
   app.post('/api/ai/refine', requireAuth, async (req, res) => {
-    const plan = await resolvePlan(req.user!.id);
-    const gate = gateFeature(plan, 'ai.builder');
-    if (gate) return res.status(403).json({ ...gate, feature: 'ai.builder' });
+    const plan = await gateFeature(req, res, req.user!.id, 'ai.builder');
+    if (!plan) return;
     if (!config.aiKey) return res.status(503).json({ error: 'ai_not_configured', message: 'Add AI_API_KEY in Settings → Environment variables to enable the AI Builder.' });
     const limit = plan.aiLimitPerDay;
     const db = await getDb();
