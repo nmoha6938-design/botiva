@@ -28,10 +28,10 @@ export function registerRegistryRoutes(app: express.Express) {
     const q = String(req.query.q || '').trim();
     const category = String(req.query.category || '').trim();
     let list = q ? searchFunctions(q) : wikiAll();
-    if (category && category !== 'all') list = list.filter((f) => f.cat === category);
+    if (category && category !== 'all') list = list.filter((f) => f.category === category);
     res.json({
       functions: list,
-      categories: CATEGORIES.map((c) => ({ ...c, count: FUNCTIONS.filter((f) => f.cat === c.id).length })),
+      categories: CATEGORIES.map((c) => ({ ...c, count: FUNCTIONS.filter((f) => f.category === c.id).length })),
       stats: registryStats(),
     });
   });
@@ -50,7 +50,7 @@ export function registerRegistryRoutes(app: express.Express) {
   });
 
   app.get('/api/registry/categories', (_req, res) => {
-    res.json({ categories: CATEGORIES.map((c) => ({ ...c, count: FUNCTIONS.filter((f) => f.cat === c.id).length })) });
+    res.json({ categories: CATEGORIES.map((c) => ({ ...c, count: FUNCTIONS.filter((f) => f.category === c.id).length })) });
   });
 
   app.get('/api/registry/events', (req, res) => {
@@ -73,7 +73,7 @@ export function registerRegistryRoutes(app: express.Express) {
     // Documented functions available in this event's context from the real registry.
     const available = (ev.functions || []).filter((n) => FUNCTION_MAP[n]).map((n) => {
       const f = FUNCTION_MAP[n];
-      return { name: f.name, cat: f.cat, summary: f.desc, params: f.params, requiredPlan: f.requiredPlan };
+      return { name: f.name, cat: f.category, summary: f.desc, params: f.params, requiredPlan: f.requiredPlan };
     });
     res.json({
       event: ev,

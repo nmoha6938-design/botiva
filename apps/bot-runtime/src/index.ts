@@ -28,7 +28,7 @@ const OUT_EMPTY = (): OutputBuffer => ({
 const PERM_BY_NAME: Record<string, bigint> = {
   ADMINISTRATOR: PermissionFlagsBits.Administrator, MANAGE_GUILD: PermissionFlagsBits.ManageGuild,
   MANAGE_CHANNELS: PermissionFlagsBits.ManageChannels, MANAGE_ROLES: PermissionFlagsBits.ManageRoles,
-  MANAGE_MESSAGES: PermissionFlagsBits.ManageMessages, MANAGE_MEMBERS: PermissionFlagsBits.ManageMembers,
+  MANAGE_MESSAGES: PermissionFlagsBits.ManageMessages, MANAGE_MEMBERS: PermissionFlagsBits.ManageRoles,
   KICK_MEMBERS: PermissionFlagsBits.KickMembers, BAN_MEMBERS: PermissionFlagsBits.BanMembers,
   MODERATE_MEMBERS: PermissionFlagsBits.ModerateMembers, MENTION_EVERYONE: PermissionFlagsBits.MentionEveryone,
   MANAGE_WEBHOOKS: PermissionFlagsBits.ManageWebhooks, VIEW_CHANNEL: PermissionFlagsBits.ViewChannel,
@@ -394,7 +394,7 @@ function wireEvents(c: Client) {
 
   c.on(Events.GuildMemberAdd, (m) => void runMemberEvent('guildMemberAdd', m).catch((e) => log('error', `guildMemberAdd: ${e?.message || e}`)));
   c.on(Events.GuildMemberRemove, (m) => void runMemberEvent('guildMemberRemove', m).catch((e) => log('error', `guildMemberRemove: ${e?.message || e}`)));
-  c.on(Events.GuildMemberUpdate, (o, n) => void runMemberEvent('guildMemberUpdate', n).catch((e) => log('error', `guildMemberUpdate: ${e?.message || e}`)));
+  c.on(Events.GuildMemberUpdate, (o, n) => void runMemberEvent('guildMemberUpdate', n as GuildMember).catch((e) => log('error', `guildMemberUpdate: ${e?.message || e}`)));
 
   c.on(Events.VoiceStateUpdate, (o, n) => {
     const key = n.channelId && n.channelId !== o.channelId ? 'voiceJoin' : o.channelId && o.channelId !== n.channelId ? 'voiceLeave' : null;
@@ -406,10 +406,10 @@ function wireEvents(c: Client) {
     })().catch((e) => log('error', `${key}: ${e?.message || e}`));
   });
 
-  c.on(Events.RoleCreate, (r) => void runGuildScoped('roleCreate', r.guild, r, [r.id]).catch((e) => log('error', `roleCreate: ${e?.message || e}`)));
-  c.on(Events.RoleDelete, (r) => void runGuildScoped('roleDelete', r.guild, r, [r.id]).catch((e) => log('error', `roleDelete: ${e?.message || e}`)));
-  c.on(Events.ChannelCreate, (ch) => { if (ch.guild) void runGuildScoped('channelCreate', ch.guild, ch, [ch.id]).catch((e) => log('error', `channelCreate: ${e?.message || e}`)); });
-  c.on(Events.ChannelDelete, (ch) => { if (ch.guild) void runGuildScoped('channelDelete', ch.guild, ch, [ch.id]).catch((e) => log('error', `channelDelete: ${e?.message || e}`)); });
+  c.on(Events.GuildRoleCreate, (r) => void runGuildScoped('roleCreate', r.guild, r, [r.id]).catch((e) => log('error', `roleCreate: ${e?.message || e}`)));
+  c.on(Events.GuildRoleDelete, (r) => void runGuildScoped('roleDelete', r.guild, r, [r.id]).catch((e) => log('error', `roleDelete: ${e?.message || e}`)));
+  c.on(Events.ChannelCreate, (ch) => { const g = (ch as any).guild; if (g) void runGuildScoped('channelCreate', g, ch, [ch.id]).catch((e) => log('error', `channelCreate: ${e?.message || e}`)); });
+  c.on(Events.ChannelDelete, (ch) => { const g = (ch as any).guild; if (g) void runGuildScoped('channelDelete', g, ch, [ch.id]).catch((e) => log('error', `channelDelete: ${e?.message || e}`)); });
 }
 
 async function handleMessageLike(eventKey: string, message: any) {
@@ -512,7 +512,7 @@ async function main() {
   );
 
   let token = '';
-  try { token = decryptToken(bot.token_enc || ''); } catch (e: any) {
+  try { token = await decryptToken(bot.token_enc || ''); } catch (e: any) {
     log('error', 'Cannot decrypt bot token.');
     await updateInstance({ status: 'error' });
     await db.run('UPDATE bots SET status = ?, desired_state = ?, last_error = ? WHERE id = ?', ['error', 'stopped', 'Token decryption failed', botId]);

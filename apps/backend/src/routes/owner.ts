@@ -3,8 +3,9 @@
 
 import express from 'express';
 import { getDb, newId, audit, notify, dayKey } from '../../../../packages/db/src/index';
-import { FEATURE_MAP, FEATURES, ADMIN_PERM_LIST } from '../../../../packages/shared/src/index';
+import { FEATURE_MAP, FEATURES } from '../../../../packages/shared/src/index';
 import { requireAuth, requireOwner, requireAdmin, ADMIN_PERMISSIONS } from '../auth';
+const ADMIN_PERM_LIST = ADMIN_PERMISSIONS;
 import { config } from '../config';
 import { resolvePlan } from '../plan-engine';
 import { parseJson, pickString, scrub } from '../util';

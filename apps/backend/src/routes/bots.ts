@@ -273,7 +273,7 @@ export function registerBotRoutes(app: express.Express) {
     const rawToken = typeof req.body?.token === 'string' && req.body.token.trim() ? req.body.token.trim() : '';
     if (rawToken) {
       const check = await validateDiscordToken(rawToken);
-      if (!check.ok) return res.status(400).json({ error: 'invalid_token', reason: check.error, message: 'Discord rejected this bot token. Check that it is a Bot token from the Developer Portal.' });
+      if (!check.ok) return res.status(400).json({ error: 'invalid_token', reason: (check as { error?: string }).error, message: 'Discord rejected this bot token. Check that it is a Bot token from the Developer Portal.' });
       discord = check.user;
       tokenEnc = await encryptToken(rawToken);
       hint = tokenHint(rawToken);
@@ -283,7 +283,7 @@ export function registerBotRoutes(app: express.Express) {
     await db.run(
       `INSERT INTO bots (id, project_id, user_id, name, token_enc, token_hint, discord_bot_id, client_id, avatar, presence, status, desired_state, settings, hosting, created_at, updated_at)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [botId, projectId, req.user!.id, name, tokenEnc, hint, discord?.id ?? null, discord?.id ?? pickString(req.body?.clientId, 30) || null,
+      [botId, projectId, req.user!.id, name, tokenEnc, hint, discord?.id ?? null, (discord?.id ?? pickString(req.body?.clientId, 30)) || null,
         discord?.avatar ? `https://cdn.discordapp.com/avatars/${discord.id}/${discord.avatar}.png?size=128` : null,
         JSON.stringify({ status: 'online', activityType: 'Playing', activityText: 'BOTIVA' }),
         'stopped', 'stopped', JSON.stringify({ prefix: '!', language: 'en' }), JSON.stringify({ autoRestart: true, maxRestarts: 5 }), now, now],
@@ -370,7 +370,7 @@ export function registerBotRoutes(app: express.Express) {
     if (!bot) return res.status(404).json({ error: 'not_found' });
     const token = String(req.body?.token || '').trim();
     const check = await validateDiscordToken(token);
-    if (!check.ok) return res.status(400).json({ error: 'invalid_token', reason: check.error, message: 'Discord rejected this bot token.' });
+    if (!check.ok) return res.status(400).json({ error: 'invalid_token', reason: (check as { error?: string }).error, message: 'Discord rejected this bot token.' });
     const db = await getDb();
     await db.run('UPDATE bots SET token_enc = ?, token_hint = ?, discord_bot_id = ?, client_id = ?, avatar = ?, updated_at = ? WHERE id = ?', [
       await encryptToken(token), tokenHint(token), check.user.id, check.user.id,

@@ -69,27 +69,26 @@ export function modalPayload(m: ModalSpec): any {
 }
 
 export function userSnapshot(u: User | GuildMember | null | undefined): UserSnapshot {
-  if (!u) return { id: '0', username: 'Unknown', globalName: null, displayName: 'Unknown', bot: false, avatarUrl: null, bannerUrl: null, createdAt: Date.now(), joinedAt: null, status: 'offline', roles: [], highestRole: null, isOwner: false };
+  if (!u) return { id: '0', username: 'Unknown', globalName: null, displayName: 'Unknown', bot: false, avatarUrl: null, bannerUrl: null, createdAt: null, joinedAt: null, status: 'offline', roles: [], permissions: [], highestRoleId: null };
   const member = u as GuildMember;
   const user = (member.user ?? u) as User;
-  const roles = member.roles?.cache?.filter((r) => r.id !== (member.guild?.id ?? '')).map((r) => ({ id: r.id, name: r.name, color: r.color ? `#${r.color.toString(16).padStart(6, '0')}` : '#99aab5', position: r.position, members: 0, mentionable: r.mentionable, permissions: [] })) ?? [];
+  const roles: RoleSnapshot[] = member.roles?.cache?.filter((r) => r.id !== (member.guild?.id ?? '')).map((r) => ({ id: r.id, name: r.name, color: r.color ?? 0, position: r.position, permissions: [] })) ?? [];
   const highest = member.roles?.highest ?? null;
   return {
     id: user.id, username: user.username, globalName: (user as any).globalName ?? null,
     displayName: member.displayName ?? user.username, bot: !!user.bot,
     avatarUrl: user.displayAvatarURL?.({ size: 256 }) ?? null, bannerUrl: null,
-    createdAt: user.createdTimestamp ?? Date.now(), joinedAt: member.joinedTimestamp ?? null,
+    createdAt: user.createdTimestamp ? new Date(user.createdTimestamp).toISOString() : null,
+    joinedAt: member.joinedTimestamp ? new Date(member.joinedTimestamp).toISOString() : null,
     status: (member.presence as any)?.status ?? 'offline',
-    roles,
-    highestRole: highest ? { id: highest.id, name: highest.name, color: highest.color ? `#${highest.color.toString(16).padStart(6, '0')}` : '#99aab5', position: highest.position, members: 0, mentionable: highest.mentionable, permissions: [] } : null,
-    isOwner: member.guild?.ownerId === user.id,
+    roles, highestRoleId: highest?.id ?? null,
+    permissions: (member.permissions as any)?.toArray?.() ?? [],
   };
 }
 
 export function roleSnapshot(r: Role): RoleSnapshot {
   return {
-    id: r.id, name: r.name, color: r.color ? `#${r.color.toString(16).padStart(6, '0')}` : '#99aab5',
-    position: r.position, members: r.members?.size ?? 0, mentionable: r.mentionable,
+    id: r.id, name: r.name, color: r.color ?? 0, position: r.position,
     permissions: (r.permissions as any)?.toArray?.() ?? [],
   };
 }
@@ -98,28 +97,28 @@ export function guildSnapshot(g: Guild): GuildSnapshot {
   return {
     id: g.id, name: g.name, iconUrl: g.iconURL?.({ size: 256 }) ?? null, bannerUrl: g.bannerURL?.({ size: 512 }) ?? null,
     description: g.description ?? null, ownerId: g.ownerId, memberCount: g.memberCount,
-    boostCount: g.premiumSubscriptionCount ?? 0, boostLevel: (g.premiumTier as any) ?? 0,
-    createdAt: g.createdTimestamp ?? Date.now(), verificationLevel: String((g as any).verificationLevel ?? 0),
+    boostCount: g.premiumSubscriptionCount ?? 0, boostLevel: Number(g.premiumTier) || 0,
+    createdAt: g.createdTimestamp ? new Date(g.createdTimestamp).toISOString() : null,
+    verificationLevel: String((g as any).verificationLevel ?? 0),
     vanityUrl: (g as any).vanityURLCode ?? null,
     roles: g.roles?.cache ? [...g.roles.cache.values()].map(roleSnapshot) : [],
-    channels: g.channels?.cache ? [...g.channels.cache.values()].map(channelSnapshot) : [],
-  } as GuildSnapshot;
+    channels: g.channels?.cache ? [...g.channels.cache.values()].map((c) => ({ id: c.id, name: (c as any).name ?? 'channel', type: String(c.type) })) : [],
+  };
 }
 
 export function channelSnapshot(c: Channel | null | undefined): ChannelSnapshot {
   const ch = c as any;
   return {
-    id: ch.id, name: ch.name ?? 'unknown', type: ch.type, topic: ch.topic ?? null,
+    id: ch.id, name: ch.name ?? 'unknown', type: String(ch.type ?? 'text'), topic: ch.topic ?? null,
     position: ch.position ?? 0, nsfw: !!ch.nsfw, categoryId: ch.parentId ?? null,
-    mention: `<#${ch.id}>`, slowmode: ch.rateLimitPerUser ?? 0,
-  } as ChannelSnapshot;
+  };
 }
 
 export function messageSnapshot(m: Message): MessageSnapshot {
   return {
-    id: m.id, content: m.content ?? '', channelId: m.channelId, guildId: m.guildId ?? null,
-    authorId: m.author?.id ?? '0', createdAt: m.createdTimestamp ?? Date.now(), attachments: m.attachments?.size ?? 0, url: m.url ?? '',
-  } as MessageSnapshot;
+    id: m.id, content: m.content ?? '', channelId: m.channelId,
+    authorId: m.author?.id ?? '0', authorName: m.author?.username ?? 'Unknown',
+  };
 }
 
 function wrapError(e: any): BvsRuntimeError {
